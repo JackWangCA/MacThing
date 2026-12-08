@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "accepted": [
+    {
+      "test": "screens",
+      "path": "/settings",
+      "key": "#screen-settings > div:nth-of-type(2) > div > div > div:nth-of-type(4) > span:nth-of-type(1)::content::textContent",
+      "description": "Text changed from “Sleep” to “Brightness”",
+      "reason": "The owner asked (PR 91 comment) to keep the device Settings list light: Brightness stays on the device and Sleep moves to the Mac page only, so the row that read Sleep now reads Brightness.",
+      "acceptedBy": "agent",
+      "reportId": "e7002487-4739-4b40-96bb-6a5b6086c055",
+      "acceptedAt": "2026-12-08T19:10:06.368Z"
+    },
+    {
+      "test": "screens",
+      "path": "/settings",
+      "key": "#screen-settings > div:nth-of-type(2) > div > div > div:nth-of-type(4) > span:nth-of-type(2) > span::content::textContent",
+      "description": "Text changed from “With Mac” to “Default”",
+      "reason": "Same row: it now shows Brightness at its default notch (Default) instead of Sleep's With Mac.",
+      "acceptedBy": "agent",
+      "reportId": "e7002487-4739-4b40-96bb-6a5b6086c055",
+      "acceptedAt": "2026-12-08T19:10:06.368Z"
+    }
+  ]
+}

@@ -62,6 +62,14 @@
   .chip button { border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; padding: 0 4px; }
   .chip .chip-time { color: var(--text); padding: 4px 4px 4px 12px; }
   .chip.open, .tbtn.open, .add-time.open { border-color: var(--accent); }
+  .app-group { margin-top: 14px; }
+  .app-group-title { color: var(--muted); font-size: 13px; }
+  .app-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .app-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px 5px 14px; border-radius: 99px;
+    border: 1px solid var(--muted); background: var(--card); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+  .app-chip .mark { color: var(--muted); font-size: 16px; line-height: 1; }
+  .app-chip.off { border-color: var(--line); background: none; color: var(--muted); }
+  .app-chip:hover .mark, .app-chip:focus-visible .mark { color: var(--text); }
   .add-time { border: 1px dashed var(--line); background: none; color: var(--muted); font: inherit; font-size: 14px;
     padding: 4px 12px; border-radius: 99px; cursor: pointer; }
   .tbtn { padding: 5px 12px; font: inherit; font-size: 14px; color: var(--text); background: var(--bg);
@@ -106,6 +114,7 @@
   section:first-child > .subhead { margin-top: 0; }
   .row.off { opacity: .45; }
   @media (max-width: 520px) { .row { flex-wrap: wrap; } }
+  #appList { margin-top: 4px; }
   #calList { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); column-gap: 24px; margin-top: 12px; }
   .cal { display: grid; grid-template-columns: 16px 10px minmax(0, 1fr); gap: 10px; align-items: start; min-width: 0; padding: 10px 0; }
   .cal > div { min-width: 0; overflow-wrap: anywhere; }
@@ -121,6 +130,18 @@
     padding: 8px 10px; border-radius: 8px; cursor: pointer; }
   li button:hover, li button:focus-visible { background: var(--seg); outline: none; }
   li .sub { color: var(--muted); }
+  /* The update banner above other sections: a quiet strip, like a row on a tinted ground. */
+  .update { display: flex; align-items: center; gap: 16px; margin: 0 0 28px; padding: 12px 16px;
+    border-radius: 10px; background: var(--seg); }
+  .update[hidden] { display: none; }
+  .update > div { flex: 1; min-width: 0; }
+  .update a, #updates a { color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .note.warn { color: var(--warn); }
+  .version { margin-top: 24px; color: var(--muted); font-size: 12px; }
+  .nav-dot { display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
+  .nav-dot[hidden] { display: none; }
+  @media (max-width: 520px) { .update, #updates .row { flex-wrap: wrap; } }
   .saved { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
     padding: 8px 14px; border-radius: 99px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .saved.on { opacity: 1; }
@@ -148,11 +169,17 @@
       <a href="#clock">Clock</a>
       <a href="#usage">AI usage</a>
       <a href="#reminders">Reminders</a>
+      <a href="#updates">Updates<span class="nav-dot" id="updatesDot" hidden></span></a>
     </nav>
+    <div class="version" id="version"></div>
   </aside>
   <div class="settings-content">
+    <div class="update" id="update" hidden role="status">
+      <div><div class="label" id="updateTitle"></div><div class="note" id="updateNote"></div></div>
+      <button type="button" class="btn primary" id="updateNow">Update Now</button>
+    </div>
     <h2 id="category-title">Appearance</h2>
-    <p class="lede">Changes apply to the device right away.</p>
+    <p class="lede" id="lede">Changes apply to the device right away.</p>
     <div class="settings-panel" id="appearance" role="region" aria-labelledby="category-title">
       <section>
         <h3 class="subhead">Display</h3>
@@ -160,9 +187,9 @@
           <span class="seg" data-key="theme"><button data-v="dark">Dark</button><button data-v="light">Light</button><button data-v="auto">Match Mac</button></span></div>
         <div class="row"><span class="label">Album art background</span>
           <span class="seg" data-key="artBackground"><button data-v="false">Off</button><button data-v="true">On</button></span></div>
-        <!-- data-type="number" is what turns the button's "-2" back into a number in saveChoice. -->
-        <div class="row"><div><label class="label">Brightness</label><div class="note">The screen follows the room at every setting; this shifts how bright it aims for</div></div>
-          <span class="seg" data-key="brightness" data-type="number"><button data-v="-2">Dimmest</button><button data-v="-1">Dimmer</button><button data-v="0">Default</button><button data-v="1">Brighter</button><button data-v="2">Brightest</button></span></div>
+        <!-- data-type="number" is what turns the option's "-2" back into a number in saveChoice. -->
+        <div class="row"><div><label class="label" for="brightness">Brightness</label><div class="note">The screen follows the room at every setting; this shifts how bright it aims for</div></div>
+          <select id="brightness" data-key="brightness" data-type="number"><option value="-2">Dimmest</option><option value="-1">Dimmer</option><option value="0">Default</option><option value="1">Brighter</option><option value="2">Brightest</option></select></div>
       </section>
       <section>
         <h3 class="subhead">Sleep and lock</h3>
@@ -172,15 +199,15 @@
           <select id="whenLocked" data-key="whenLocked"><option value="unlocked">Everything works</option><option value="nowplaying">Now Playing only</option><option value="weather">Weather only</option><option value="calendar">Calendar only</option><option value="clock">Clock only</option></select></div>
       </section>
       <section>
-        <h3 class="subhead">When no music is playing</h3>
-        <div class="row"><div><div class="label">Show</div><div class="note">Now Playing comes back when music starts</div></div>
-          <span class="seg" data-key="idleScreen" id="idleScreen"><button data-v="weather">Weather</button><button data-v="clock">Clock</button><button data-v="calendar">Calendar</button><button data-v="none">Date</button></span></div>
-        <div class="row" id="idleAfterRow"><label class="label" for="idleMinutes">After</label>
+        <h3 class="subhead">When nothing is playing</h3>
+        <div class="row"><div><label class="label" for="idleScreen">Switch to</label><div class="note">Only from Now Playing, when nothing’s playing or it’s paused. Now Playing comes back when music starts</div></div>
+          <select id="idleScreen" data-key="idleScreen"><option value="none">Don’t switch</option><option value="clock">Clock</option><option value="timer">Timers</option><option value="claude">Claude usage</option><option value="chatgpt">ChatGPT usage</option><option value="weather">Weather (overview)</option><option value="weather-today">Weather (day)</option><option value="weather-week">Weather (week)</option><option value="month">Calendar</option><option value="schedule">Schedule</option></select></div>
+        <div class="row" id="idleAfterRow"><div><label class="label" for="idleMinutes">After</label><div class="note">Of nothing playing. A button press or knob turn starts it over</div></div>
           <select id="idleMinutes" data-key="idleMinutes" data-type="number"><option value="0" hidden>—</option><option value="1">1 min</option><option value="2">2 min</option><option value="5">5 min</option><option value="10">10 min</option></select></div>
       </section>
       <section>
         <h3 class="subhead">Switching screens</h3>
-        <div class="row"><div><div class="label">Smart switching</div><div class="note">Shows Claude or ChatGPT usage when its fires go up or it resets after 80% use, and the weather before rain or snow. From Now Playing, it goes back on the first new song after 30 seconds</div></div>
+        <div class="row"><div><div class="label">Smart switching</div><div class="note">Shows Claude or ChatGPT usage when its fires go up or it resets after 80% use, the weather before rain or snow, and a timer you started a minute before it ends. From Now Playing, it goes back on the first new song after 30 seconds</div></div>
           <span class="seg" data-key="smartSwitch"><button data-v="false">Off</button><button data-v="true">On</button></span></div>
       </section>
     </div>
@@ -190,6 +217,10 @@
         <h3 class="subhead">Knob</h3>
         <div class="row"><div><div class="label">Volume</div><div class="note">What turning the knob controls</div></div>
           <span class="seg" data-key="knobVolume"><button data-v="auto" title="The Mac’s output, or the playing Spotify or Apple Music when the output has no volume">Auto</button><button data-v="system">Mac</button><button data-v="spotify">Spotify</button><button data-v="music">Apple Music</button></span></div>
+      </section>
+      <section>
+        <h3 class="subhead">Now Playing</h3>
+        <div class="row stack"><div><div class="label">Apps with Now Playing</div><div class="note" id="appNote"></div></div><div id="appList"></div></div>
       </section>
     </div>
 
@@ -239,6 +270,13 @@
         <h3 class="subhead">Usage view</h3>
         <div class="row"><div><label class="label" for="usageSource">Show usage</label><div class="note">Whose plan the clock's usage view shows (ChatGPT: asks Codex on this Mac)</div></div>
           <select id="usageSource" data-key="usageSource"><option value="claude">Claude</option><option value="chatgpt">ChatGPT</option><option value="both">Both</option><option value="none">None</option></select></div>
+      </section>
+    </div>
+
+    <div class="settings-panel" id="updates" hidden role="region" aria-labelledby="category-title">
+      <section>
+        <div class="row"><div><div class="label" id="uTitle"></div><div class="note" id="uNote"></div></div>
+          <button type="button" class="btn" id="uButton"></button></div>
       </section>
     </div>
 
@@ -300,16 +338,86 @@
     document.documentElement.dataset.theme = theme === 'auto' ? (darkQuery.matches ? 'dark' : 'light') : theme;
   }
 
+  // Updates: one description of where things stand, shown as the Updates section's row and, when
+  // there's something to act on, as a banner above the other sections. The bridge restarts at the end
+  // of an update, so the version it was updating to is remembered here to say "Updated" once the new
+  // one answers.
+  const esc = (text) => String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  function describeUpdate(u) {
+    let target = null;
+    try { target = sessionStorage.getItem('ct-updating-to'); } catch (e) {}
+    const link = u.url ? ` · <a href="${esc(u.url)}" target="_blank" rel="noopener">What’s new</a>` : '';
+    const check = { text: u.checking ? 'Checking…' : 'Check for Updates', action: 'check', disabled: u.checking };
+    const install = (text) => ({ text, action: 'install', primary: true });
+    if (u.status === 'updating') {
+      return { act: true, title: `Updating to ${u.latest}…`, note: `${esc(u.step || 'Starting')}. MacThing restarts when it’s done.`,
+        button: { text: 'Updating…', primary: true, disabled: true } };
+    }
+    if (u.status === 'failed') {
+      return { act: true, title: 'The update didn’t finish', warn: true, note: `Still on ${esc(u.current)}. ${esc(u.error)}`,
+        button: u.canUpdate ? install('Try Again') : null };
+    }
+    if (target && u.current === target) return { act: true, title: `Updated to ${u.current}`, note: 'You’re on the latest version' + link, button: check };
+    if (u.available) {
+      return { act: true, title: `MacThing ${u.latest} is available`,
+        note: `You have ${esc(u.current)}${link}` + (u.canUpdate ? '' : `<br>${esc(u.reason)}`),
+        button: u.canUpdate ? install('Update Now') : check };
+    }
+    if (u.checkError) return { title: `MacThing ${u.current}`, warn: true, note: esc(u.checkError), button: check };
+    const when = u.checkedAt ? new Date(u.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
+    return { title: `MacThing ${u.current}`, button: check,
+      note: u.checking ? 'Checking for updates…' : when ? `Up to date · Checked at ${when}` : 'Checks for updates every 12 hours' };
+  }
+  function showButton(el, b) {
+    el.hidden = !b;
+    if (!b) return;
+    el.textContent = b.text;
+    el.disabled = !!b.disabled;
+    el.classList.toggle('primary', !!b.primary);
+    el.dataset.action = b.action || '';
+  }
+  function renderUpdate() {
+    const u = state.update;
+    $('#version').textContent = u ? `Version ${u.current}` : '';
+    $('#updatesDot').hidden = !(u && u.available);
+    const d = u ? describeUpdate(u) : { title: 'MacThing', note: 'Update checks aren’t available here.', button: null };
+    $('#uTitle').textContent = d.title;
+    $('#uNote').innerHTML = d.note;
+    $('#uNote').classList.toggle('warn', !!d.warn);
+    showButton($('#uButton'), d.button);
+    // The banner: on every other section while there's something to do.
+    const box = $('#update');
+    box.hidden = !d.act || !$('#updates').hidden;
+    if (box.hidden) return;
+    $('#updateTitle').textContent = d.title;
+    $('#updateNote').innerHTML = d.note;
+    $('#updateNote').classList.toggle('warn', !!d.warn);
+    showButton($('#updateNow'), d.button);
+  }
+  async function updateAction(action) {
+    if (action === 'install') { try { sessionStorage.setItem('ct-updating-to', state.update.latest); } catch (e) {} }
+    if (action === 'check') { state.update = { ...state.update, checking: true }; renderUpdate(); }
+    const res = await fetch(action === 'check' ? '/api/update/check' : '/api/update', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    state.update = (await res.json()).update;
+    renderUpdate();
+  }
+  $('#updateNow').addEventListener('click', (e) => updateAction(e.currentTarget.dataset.action));
+  $('#uButton').addEventListener('click', (e) => updateAction(e.currentTarget.dataset.action));
+
   function render() {
+    renderUpdate();
     const s = state.settings;
     applyTheme(s.theme);
     document.querySelectorAll('.seg').forEach((seg) => {
       seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === String(s[seg.dataset.key]))));
     });
     document.querySelectorAll('select[data-key]').forEach((select) => { select.value = String(s[select.dataset.key]); });
-    // "Date" (value none) is When idle's Never (idleMinutes 0): Now Playing stays, showing the date; Show after is the rest of idleMinutes.
+    // "Don't switch" (value none) is When idle's Never (idleMinutes 0): Now Playing stays, showing the date; After is the rest of idleMinutes.
+    // A usage the clock doesn't show (Show usage) isn't offered, unless it's the one already picked.
     const idleOff = !s.idleMinutes;
-    if (idleOff) $('#idleScreen').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === 'none')));
+    const usages = { claude: ['claude'], chatgpt: ['chatgpt'], both: ['claude', 'chatgpt'], none: [] }[s.usageSource] || ['claude'];
+    $('#idleScreen').querySelectorAll('option').forEach((o) => { if (o.value === 'claude' || o.value === 'chatgpt') o.hidden = !usages.includes(o.value) && s.idleScreen !== o.value; });
+    if (idleOff) $('#idleScreen').value = 'none';
     $('#idleMinutes').disabled = idleOff;
     $('#idleAfterRow').classList.toggle('off', idleOff);
     const sleepsWhenLocked = s.screenSleep === 'mac';
@@ -332,7 +440,38 @@
         : 'macOS will ask for permission the first time.';
 
     renderCalendars();
+    renderApps();
     renderReminders();
+  }
+
+  // Apps with Now Playing, as chips. Apps row: apps that show; × moves one down to the Ignored row,
+  // where + brings it back. The apps are what has played since the bridge started, plus any already ignored.
+  function renderApps() {
+    const ignored = state.settings.ignoredApps || [];
+    const isIgnored = (a) => ignored.some((x) => x.id === a.id);
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const shown = (state.apps || []).filter((a) => !isIgnored(a)).sort(byName);
+    const hidden = [...ignored].sort(byName);
+    $('#appNote').textContent = shown.length || hidden.length
+      ? 'While an ignored app is the Mac’s Now Playing, the device shows nothing playing'
+      : 'Apps show up here once they’ve played something';
+    const chip = (a, off) => {
+      const b = Object.assign(document.createElement('button'), {
+        type: 'button', className: off ? 'app-chip off' : 'app-chip',
+        title: off ? `Show ${a.name} on the device` : `Ignore ${a.name}`,
+      });
+      b.append(a.name, Object.assign(document.createElement('span'), { className: 'mark', textContent: off ? '+' : '×', ariaHidden: 'true' }));
+      b.addEventListener('click', () => save({ ignoredApps: off ? ignored.filter((x) => x.id !== a.id) : [...ignored, a] }));
+      return b;
+    };
+    const row = (title, list, off) => {
+      const div = Object.assign(document.createElement('div'), { className: 'app-group' });
+      const chips = Object.assign(document.createElement('div'), { className: 'app-chips' });
+      chips.append(...list.map((a) => chip(a, off)));
+      div.append(Object.assign(document.createElement('div'), { className: 'app-group-title', textContent: title }), chips);
+      return div;
+    };
+    $('#appList').replaceChildren(...[shown.length && row('Apps', shown, false), hidden.length && row('Ignored', hidden, true)].filter(Boolean));
   }
 
   // Task reminders: each row saves the whole list. The text saves when it loses focus.
@@ -613,7 +752,7 @@
 
   function saveChoice(control, value) {
     if (control.dataset.key === 'idleScreen') {
-      // Date (none) turns the idle switch off; picking a screen while it's off turns it back on at 5 minutes.
+      // Don't switch (none) turns the idle switch off; picking a screen while it's off turns it back on at 5 minutes.
       return save(value === 'none' ? { idleMinutes: 0 } : { idleScreen: value, ...(state.settings.idleMinutes ? {} : { idleMinutes: 5 }) });
     }
     save({ [control.dataset.key]: value === 'true' ? true : value === 'false' ? false : control.dataset.type === 'number' && value !== '' && !isNaN(value) ? Number(value) : value });
@@ -658,6 +797,8 @@
     const requested = MOVED[asked] || asked;
     const category = panels.some((panel) => panel.id === requested) ? requested : 'appearance';
     panels.forEach((panel) => { panel.hidden = panel.id !== category; });
+    $('#lede').textContent = category === 'updates' ? 'New versions come from MacThing’s GitHub releases.' : 'Changes apply to the device right away.';
+    if (state) renderUpdate();
     document.querySelectorAll('.settings-nav a').forEach((link) => {
       const selected = link.hash === '#' + category;
       if (selected) { link.setAttribute('aria-current', 'page'); $('#category-title').textContent = link.textContent; }

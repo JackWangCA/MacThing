@@ -50,6 +50,10 @@ await evaluate(`(function () {
   localStorage.setItem(key, JSON.stringify(all));
   if ((localStorage.getItem('ct-queued-meeting') || '').indexOf('fixture|') === 0) localStorage.removeItem('ct-queued-meeting');
 })()`);
+// The timers you have going are kept across reloads too: set them aside for the run (it starts
+// with none) and put them back afterwards.
+const ownTimers = await evaluate('JSON.stringify([localStorage.getItem("ct-timers"), localStorage.getItem("ct-timer-last")])');
+await evaluate('localStorage.removeItem("ct-timers"); localStorage.removeItem("ct-timer-last")');
 await cdp.send('Page.reload', { ignoreCache: true });
 await pause(500);
 try {
@@ -60,6 +64,9 @@ try {
   }
   assert.equal(mounted, true, 'Vue mounted');
   await evaluate('window.fixtureReceive = window.__carthingReceive; window.__carthingReceive = function(){}; window.fixtureSent = []; CT.send = function(msg){window.fixtureSent.push(msg)}');
+  // The page takes 6.5 s without a message as the Mac gone, and its "Waiting for your Mac" screen
+  // then covers everything and takes the taps; the fixtures alone are further apart than that.
+  await evaluate('window.fixtureAlive = setInterval(function () { window.fixtureReceive({ type: "fixtureAlive" }); }, 2000)');
   // A settings message replaces the whole object, so anything left out here renders as its first
   // option. For most rows that is also the default and the screenshot still reads true; brightness
   // is the one whose default sits in the middle of its options, so it has to be named.
@@ -134,9 +141,38 @@ try {
   await capture('clock');
   assert.match(await evaluate('document.querySelector("#screen-clock .left-rail").textContent'), /3:35 PM.*Example event 1/);
   // The clock button on the clock steps to the timer, then the usage Settings → Usage asks for (Claude
-  // by default); the knob sets, runs and resets the timer.
+  // by default). The timer opens on its deck: presets to tap, and a card for each timer, meeting
+  // and the last length used, swiped along; staying on one zooms it up to full size.
   const press = key => evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'${key}'})); window.dispatchEvent(new KeyboardEvent('keyup', {key:'${key}'}))`);
   const rail = () => evaluate('document.querySelector("#screen-clock .left-rail-view.on").textContent');
+  // One finger on the screen, from one point to another: a swipe, or (not moving) a tap.
+  const touch = (x0, y0, x1, y1) => evaluate(`(function () {
+    function at(x, y) { return new Touch({ identifier: 1, target: document.body, clientX: x, clientY: y }); }
+    var start = at(${x0}, ${y0}), end = at(${x1}, ${y1});
+    window.dispatchEvent(new TouchEvent('touchstart', { touches: [start], changedTouches: [start], cancelable: true }));
+    window.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [end], cancelable: true }));
+  })()`);
+  // 1 is to the left (the next card), -1 to the right.
+  const swipe = async direction => { await touch(400, 240, 400 - 150 * direction, 240); await pause(400); };
+  // A finger dragging the deck's stripe: down at x, through each of the moves, and (lift) up.
+  const drag = (x, moves, lift) => evaluate(`(function () {
+    function at(dx) { return new Touch({ identifier: 1, target: document.body, clientX: ${x} + dx, clientY: 240 }); }
+    var start = at(0);
+    window.dispatchEvent(new TouchEvent('touchstart', { touches: [start], changedTouches: [start], cancelable: true }));
+    ${JSON.stringify(moves)}.forEach(function (dx) { var m = at(dx); window.dispatchEvent(new TouchEvent('touchmove', { touches: [m], changedTouches: [m], cancelable: true })); });
+    if (${!!lift}) { var end = at(${moves[moves.length - 1]}); window.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [end], cancelable: true })); }
+  })()`);
+  const cardX = card => evaluate(`Math.round(new DOMMatrix(getComputedStyle(document.querySelector('.td-card[data-card^="${card}"]')).transform).m41)`);
+  // Taps the middle of the element the expression finds.
+  async function tap(element) {
+    const box = await evaluate(`(function () { var r = (${element}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    await touch(box[0], box[1], box[0], box[1]);
+    await pause(400);
+  }
+  const preset = minutes => `[].find.call(document.querySelectorAll('.td-preset'), function (p) { return p.firstChild.textContent.trim() === '${minutes}'; })`;
+  const deckOn = () => evaluate('!!document.querySelector(".td.on")');
+  const focusedCard = () => evaluate('document.querySelector(".td-card.focus").innerText.replace(/\\s+/g, " ").trim()');
+  const timersKept = () => evaluate('JSON.parse(localStorage.getItem("ct-timers") || "[]").length');
   const clockView = () => evaluate('document.querySelector("#screen-clock .left-rail-view.on").getAttribute("data-view")');
   async function toClock() {
     while (await clockView() !== 'clock') await press('4');
@@ -145,23 +181,63 @@ try {
   await toClock(); // start from the clock
   await press('4');
   await pause(400); // the clock's text fades out (0.3 s) before the timer's is the only one
+  assert.equal(await deckOn(), true, 'With no timer going, the timer opens on its deck');
+  assert.match(await focusedCard(), /^Next meeting in 59:\d\d .*3:35 PM Example event 1$/, 'on the next meeting\'s card, the full-size timer at 0.8');
+  assert.equal(await evaluate('document.querySelectorAll(".td-card").length'), 2, 'with the last length used beside it');
+  await capture('timer-deck');
   await evaluate("window.dispatchEvent(new WheelEvent('wheel', {deltaX:53, cancelable:true}))");
   await pause(100);
-  assert.match(await rail(), /30 minute timer30:00/, 'Wheel picks the timer length');
-  await press('Enter');
+  assert.match(await focusedCard(), /^Next meeting in/, 'The knob doesn\'t move along the deck');
+  await swipe(1);
+  assert.match(await focusedCard(), /^Next meeting in/, 'A swipe does: the first card comes to rest in the middle');
+  assert.equal(await cardX('start'), 80, 'centred');
+  await swipe(1);
+  assert.match(await focusedCard(), /^30 minute timer 30:00 /, 'then the last length used, 30 minutes to start with');
+  await drag(400, [40, 120, 200]);
+  await pause(100);
+  assert.equal(await cardX('last'), 280, 'Dragging, the stripe follows the finger');
+  await drag(400, [120, 260, 400], true);
+  await pause(500);
+  assert.match(await focusedCard(), /^Next meeting in/, 'and let go, it rests on the nearest card');
+  await drag(400, [100, 200, 300], true);
+  await pause(500);
+  assert.equal(await cardX('start'), 344, 'or the presets, beside the first card');
+  await tap(preset(10));
+  assert.match(await focusedCard(), /^10 minute timer 9:5\d /, 'Tapping a preset starts a timer, on its own card');
+  await drag(400, [100, 200, 300], true); // the deck has moved on to that card: back to the presets
+  await pause(500);
+  await tap(preset(30));
+  assert.equal(await timersKept(), 2, 'and another, ahead of it (newest first)');
+  assert.equal(await evaluate('document.querySelectorAll(".td-card").length'), 4, 'each with its card');
+  assert.match(await focusedCard(), /^30 minute timer 29:5\d/, 'on the new one');
+  await pause(5300);
+  assert.equal(await deckOn(), false, 'Staying on a card zooms it up to full size');
   await tick(now + 754000);
   await pause(1100);
   assert.match(await rail(), /30 minute timer1[67]:\d\d/, 'Timer counts down');
   await capture('timer');
+  await swipe(1);
+  await pause(600);
+  assert.equal(await deckOn(), false, 'A swipe pages to the next timer, full size');
+  assert.match(await rail(), /^Time's up\s*\d+:\d\d\+/, 'the older 10 minutes, which are up');
+  await press('Escape');
+  await pause(100);
+  assert.equal(await timersKept(), 2, 'The back button resets a finished timer, keeping its card');
+  assert.match(await rail(), /^10 minute timer\s*(10:00|9:5\d)/, 'back to its whole length, counting down');
+  await press('Enter'); await press('Enter');
+  await pause(100);
+  assert.equal(await timersKept(), 1, 'A double press puts it away');
   await message({ type: 'usage', usage: { status: 'ok', session: { percent: 42, resetsAt: now + 754000 + 133 * 60000 }, week: { percent: 86, resetsAt: Date.UTC(2026, 8, 24, 9) }, updatedAt: now + 754000 } });
   await press('4');
   await pause(400); // the timer fades out (0.3 s)
   assert.equal(await clockView(), 'claude', 'The clock button goes on to Claude usage');
   assert.equal(await evaluate('window.fixtureSent.some(m => m.type === "refreshUsage")'), true, 'Opening usage asks the Mac for fresh numbers');
-  // The session (42% used, 56% of its time gone) is under pace; the week (86%, 75%) is twice it.
-  assert.match(await rail(), /Session: 42% used\s*0\.6x\s*Week: 2\.\dx · 86%/);
+  // The session (42% used, 56% of its time gone) is under pace; the week (86%, 75%) is twice it,
+  // a whole number from 2x and without fires (the week only ever shows 💀).
+  assert.match(await rail(), /Session: 42% used\s*0\.6x\s*Week: 2x · 86%/);
+  assert.equal(await evaluate('document.querySelectorAll("#screen-clock .left-rail-view.on .rail-fires").length'), 0, 'Neither window shows fires');
   // In place of the next event: the session resets in 2 h 13 min, the week on Thursday at 9.
-  assert.match(await evaluate('document.querySelector("#screen-clock .left-rail > .flex-none").textContent'), /^Resets: Session 2h · Week 2d$/);
+  assert.match(await evaluate('document.querySelector("#screen-clock .left-rail > .flex-none .fade-view.on").textContent'), /^Resets: Session 2h · Week 2d$/);
   // The session (42% used, 56% of its time gone) is behind its pace; the week (86%, 75%) is ahead of it.
   assert.equal(await evaluate('document.querySelectorAll("#screen-clock .u-over").length'), 1, 'Usage past the pace takes the accent');
   assert.equal(await evaluate('document.querySelectorAll("#screen-clock .u-pace").length'), 2, 'Both usage windows mark their pace with a dot');
@@ -169,12 +245,14 @@ try {
   assert.equal(await evaluate('Array.from(document.querySelectorAll("#screen-clock .u-label")).map(l => l.textContent).join()'), 'S,W', 'Each ring is named');
   await capture('usage');
   await message({ type: 'usage', usage: { status: 'ok', session: { percent: 0, resetsAt: null }, week: { percent: 0, resetsAt: null }, updatedAt: now } });
-  assert.match(await evaluate('document.querySelector("#screen-clock .left-rail > .flex-none").textContent'), /^Resets: Session 5h · Week 7d$/);
+  assert.match(await evaluate('document.querySelector("#screen-clock .left-rail > .flex-none .fade-view.on").textContent'), /^Resets: Session 5h · Week 7d$/);
   assert.equal(await evaluate('Array.from(document.querySelectorAll("#screen-clock .u-pace")).every(d => Number(d.getAttribute("cx")) === 240 && Number(d.getAttribute("cy")) < 240)'), true, 'Unstarted windows mark their pace at 12 o’clock');
   assert.equal(await evaluate('document.querySelectorAll("#screen-clock .u-pace").length'), 2, 'Unstarted windows keep both pace dots');
   await capture('usage-unstarted');
   await message({ type: 'usage', usage: { status: 'ok', session: { percent: 100, resetsAt: now + 3600000 }, week: { percent: 100, resetsAt: now + 86400000 }, updatedAt: now } });
-  assert.equal(await evaluate('Array.from(document.querySelectorAll("#screen-clock .left-rail-view.on .rail-fires img")).filter(img => img.complete && img.naturalWidth > 0).length'), 6, 'Session and week each show three bundled fires at the limit');
+  // At the limit 💀 replaces each pace: the Mac's Apple skull once the bridge has sent it, else three bundled fires.
+  assert.equal(await evaluate('Array.from(document.querySelectorAll("#screen-clock .left-rail-view.on .rail-fires")).map(f => f.getAttribute("aria-label")).join()'), '💀,💀', 'Session and week each show 💀 at the limit');
+  assert.equal(await evaluate('Array.from(document.querySelectorAll("#screen-clock .left-rail-view.on .rail-fires")).every(f => { const imgs = Array.from(f.querySelectorAll("img")); return imgs.length === (imgs[0].classList.contains("rail-emoji-mac") ? 1 : 3) && imgs.every(img => img.complete && img.naturalWidth > 0); })'), true, 'Each 💀 is drawn: one Mac skull or three bundled fires');
   await capture('usage-limit');
   await message({ type: 'usage', usage: { status: 'expired' } });
   assert.match(await evaluate('document.querySelector("#screen-clock .stage-message").textContent'), /Claude sign-in expired/);
@@ -192,7 +270,7 @@ try {
   assert.equal(await clockView(), 'chatgpt', 'With Both, the clock button goes on to ChatGPT usage');
   assert.equal(await evaluate('document.querySelector("#screen-clock .fade-view.on .u-face").getAttribute("aria-label")'), 'ChatGPT usage');
   assert.match(await rail(), /Session: 82% used\s*1\.1x\s*Week: 0\.2x · 10%/);
-  assert.match(await evaluate('document.querySelector("#screen-clock .left-rail > .flex-none").textContent'), /^Resets: Session 1h · Week 5d$/);
+  assert.match(await evaluate('document.querySelector("#screen-clock .left-rail > .flex-none .fade-view.on").textContent'), /^Resets: Session 1h · Week 5d$/);
   await capture('usage-chatgpt');
   await message({ type: 'chatgptUsage', usage: { status: 'none' } });
   assert.match(await evaluate('document.querySelector("#screen-clock .fade-view.on .stage-message").textContent'), /Codex isn’t on this Mac/);
@@ -211,38 +289,28 @@ try {
   await message({ type: 'settings', settings });
   await press('4');
   await pause(400);
+  assert.equal(await deckOn(), true, 'Opening the timer again goes back where it was left: the deck');
+  await swipe(-1); // from the next meeting's card back to the timer still going, just before it
+  assert.match(await focusedCard(), /^30 minute timer/, 'Your timers come before the meetings');
+  await pause(5300);
+  assert.equal(await deckOn(), false, 'which zooms up to full size');
   await press('Enter'); await press('Enter');
   await pause(100);
-  assert.match(await rail(), /30 minute timer30:00/, 'Double press resets');
+  assert.equal(await timersKept(), 0, 'Double press puts it away');
+  assert.equal(await deckOn(), true, 'back on the deck');
   await toClock();
-  await tick(now);
-  // Past 60 minutes, the knob's meeting stop counts to the next meeting's start, in minutes
-  // (rounded up) until it's started: 9:49 to go reads 10 min.
-  await message({ type: 'calendar', calendar: { status: 'ok', events: [{ start: now + 589000, end: now + 2389000, title: 'Standup', color: '#2d9cdb', allDay: false, calendarId: 'fixture' }] } });
+  await tick(now); // back from the timer's 12½ minutes on
+  // Each meeting going on has a card counting to its end, and the next one today one counting to
+  // its start; one of 90 minutes or more reads in whole hours.
+  await message({ type: 'calendar', calendar: { status: 'ok', events: [
+    { start: now - 600000, end: now + 1200000, title: 'Standup', color: '#2d9cdb', allDay: false, calendarId: 'fixture' },
+    { start: now - 300000, end: now + 21 * 3600000, title: 'Sleepover', color: '#e8a33d', allDay: false, calendarId: 'fixture' },
+    { start: now + 589000, end: now + 2389000, title: 'Review', color: '#2d9cdb', allDay: false, calendarId: 'fixture' }] } });
   await press('4');
   await pause(400);
-  for (let i = 0; i < 7; i++) await evaluate("window.dispatchEvent(new WheelEvent('wheel', {deltaX:53, cancelable:true}))");
-  await pause(100);
-  assert.match(await rail(), /Next meeting in10\s*min/, 'Past 60 minutes: the next meeting\'s start');
-  await press('Enter'); await press('Enter');
+  const deck = () => evaluate('[].map.call(document.querySelectorAll(".td-card .td-label, .td-card .td-time"), function (e) { return e.textContent.trim(); }).join(" ")');
+  assert.match(await deck(), /^Standup 19:\d\d Sleepover 21 hr Next meeting in 9:\d\d 30 minute timer 30:00$/, 'A card for each meeting, the one that ends first first, and the next one');
   await toClock();
-  // During a meeting the timer opens set to its end, and runs to it.
-  await message({ type: 'calendar', calendar: { status: 'ok', events: [{ start: now - 600000, end: now + 1200000, title: 'Standup', color: '#2d9cdb', allDay: false, calendarId: 'fixture' }] } });
-  await press('4');
-  await pause(400);
-  assert.match(await rail(), /Standup20\s*min/, 'The timer opens on the meeting\'s end');
-  await evaluate("window.dispatchEvent(new WheelEvent('wheel', {deltaX:-53, cancelable:true}))");
-  await pause(100);
-  assert.match(await rail(), /1 hour timer60:00/, 'Turning left goes back to the presets');
-  await evaluate("window.dispatchEvent(new WheelEvent('wheel', {deltaX:53, cancelable:true}))");
-  await pause(100);
-  await press('Enter');
-  await tick(now + 600000);
-  await pause(1100);
-  assert.match(await rail(), /Standup9:5\d/, 'The meeting timer counts down to its end');
-  await press('Enter'); await press('Enter');
-  await toClock();
-  await tick(now);
   // With "Event's alert", a meeting with no alert of its own gets the card as it starts, and
   // nothing but its Start timer brings the timer up.
   await evaluate("CT.show('weather')");
@@ -278,7 +346,7 @@ try {
   assert.equal(await evaluate('document.querySelector(".meeting-alert").classList.contains("on")'), true, 'Dismissed early, it comes back as the meeting starts');
   await press('1');
   await tick(now);
-  // Once the meeting has started, the back button starts its timer and brings it up.
+  // Once the meeting has started, the back button brings its countdown up.
   await evaluate("localStorage.removeItem('ct-dismissed-meetings')");
   await evaluate("CT.show('weather')");
   await message({ type: 'calendar', calendar: { status: 'ok', events: [{ start: now + 180000, end: now + 1980000, title: 'Standup', color: '#2d9cdb', allDay: false, calendarId: 'fixture' }] } });
@@ -286,7 +354,7 @@ try {
   assert.equal(await evaluate('document.querySelector(".m-start").textContent'), 'Queue 30 min timer', 'Before the meeting starts, it offers to queue the timer');
   await tick(now + 181000);
   await pause(400);
-  assert.equal(await evaluate('document.querySelector(".m-start").textContent'), 'Start 30 min timer', 'and to start it once it has');
+  assert.equal(await evaluate('document.querySelector(".m-start").textContent'), 'Show timer', 'and to show it once it has');
   await evaluate('window.fixtureSent = []');
   await press('Escape');
   await pause(400);
@@ -299,7 +367,7 @@ try {
   await press('4');
   await pause(400);
   await tick(now);
-  // Queued before it starts, the timer starts with the meeting, and the card doesn't come back.
+  // Queued before it starts, the countdown comes up with the meeting, and the card doesn't come back.
   await evaluate("CT.show('weather')");
   await message({ type: 'calendar', calendar: { status: 'ok', events: [{ start: now + 180000, end: now + 1980000, title: 'Review', color: '#2d9cdb', allDay: false, calendarId: 'fixture' }] } });
   await pause(400);
@@ -317,12 +385,30 @@ try {
   await pause(400);
   await tick(now);
   await message({ type: 'settings', settings });
-  // turn() counts rows, so this is Sleep's position in SettingsScreen.vue's list, not its name:
-  // adding a row above it moves this number.
-  await evaluate("CT.show('settings'); CT.screens.settings.turn(4); CT.screens.settings.press()");
+  // turn() counts rows, so this is Brightness's position in SettingsScreen.vue's list, not its
+  // name: adding a row above it moves this number.
+  await evaluate("CT.show('settings'); CT.screens.settings.turn(3); CT.screens.settings.press()");
   await pause(100);
-  assert.equal(await evaluate('window.fixtureSent.some(m => m.type === "setting" && m.key === "screenSleep" && m.value === 30)'), true, 'Settings → Sleep steps With Mac to Mac idle 30 min');
+  assert.equal(await evaluate('window.fixtureSent.some(m => m.type === "setting" && m.key === "brightness" && m.value === 1)'), true, 'Settings → Brightness steps Default to Brighter');
   await capture('settings');
+  // A newer release puts "Update available" at the top; pressing it opens the Mac page. Opening
+  // Settings dismisses the "Upgrade available" chip; your own dismissal is put back afterwards.
+  const dismissed = await evaluate('localStorage.getItem("ct-update-dismissed")');
+  await message({ type: 'update', update: { available: true, latest: '9.9.9' } });
+  await evaluate("CT.screens.settings.turn(-10); CT.screens.settings.press()");
+  assert.match(await evaluate('document.querySelector("#screen-settings .s-row").textContent'), /Update available\s*9\.9\.9/);
+  assert.equal(await evaluate('window.fixtureSent.some(m => m.type === "openSettingsPage" && m.section === "updates")'), true, 'Update available opens the Mac page at Updates');
+  await capture('settings-update');
+  // Elsewhere it's the "Upgrade available" chip in the corner; a tap on it opens Settings.
+  await evaluate("CT.show('clock')");
+  await message({ type: 'update', update: { available: true, latest: '9.9.8' } });
+  assert.equal(await evaluate('document.querySelector(".update-badge").classList.contains("on")'), true, 'Upgrade available chip shows');
+  await capture('update-chip');
+  await evaluate('document.querySelector(".update-badge").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }))');
+  await pause(100);
+  assert.equal(await evaluate('CT.current'), 'settings', 'A tap on the chip opens Settings');
+  await message({ type: 'update', update: { available: false, latest: null } });
+  await evaluate(dismissed === null ? 'localStorage.removeItem("ct-update-dismissed")' : `localStorage.setItem("ct-update-dismissed", ${JSON.stringify(dismissed)})`);
   await message({ type: 'settings', settings: { ...settings, theme: 'light' } });
   await evaluate("CT.show('clock')");
   await capture('clock-light');
@@ -343,12 +429,18 @@ try {
   await capture('asleep');
   assert.equal(await evaluate('document.getElementById("app").classList.contains("asleep")'), true);
   await message({ type: 'screen', on: true });
+  await evaluate('clearInterval(window.fixtureAlive)');
   await message({ type: 'bye' });
   await capture('offline');
   assert.equal(await evaluate('document.getElementById("app").classList.contains("offline")'), true);
   assert.deepEqual(errors, [], 'No runtime exceptions');
   console.log('Device checks passed. Screenshots: ' + output);
 } finally {
+  await evaluate(`(function (saved) {
+    ['ct-timers', 'ct-timer-last'].forEach(function (key, i) {
+      if (saved[i] == null) localStorage.removeItem(key); else localStorage.setItem(key, saved[i]);
+    });
+  })(${ownTimers})`);
   await evaluate(devScreen ? 'sessionStorage.setItem("ct-dev-screen", ' + JSON.stringify(devScreen) + ')' : 'sessionStorage.removeItem("ct-dev-screen")');
   await cdp.send('Page.reload', { ignoreCache: true });
   cdp.close();
